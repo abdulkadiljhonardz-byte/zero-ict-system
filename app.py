@@ -3,14 +3,16 @@ from email.message import EmailMessage
 from datetime import datetime, timezone
 from functools import wraps
 from pathlib import Path
-from flask import Flask, jsonify, request, session, send_from_directory
+from flask import Flask, jsonify, request, session, send_from_directory, Response
 from werkzeug.security import generate_password_hash, check_password_hash
+from dotenv import load_dotenv
 try:
     from authlib.integrations.flask_client import OAuth
 except ImportError:
     OAuth = None
 
 BASE = Path(__file__).resolve().parent
+load_dotenv(BASE / '.env')
 DB_DIR = BASE / 'data'; DB_DIR.mkdir(exist_ok=True)
 DB_PATH = DB_DIR / 'zero_ict.sqlite'
 app = Flask(__name__, static_folder=None)
@@ -53,8 +55,9 @@ def headers(response):
 
 @app.route('/')
 def home(): return send_from_directory(BASE, 'index.html')
+@app.route('/portal')
 @app.route('/portal.php')
-def portal(): return send_from_directory(BASE, 'portal.php')
+def portal(): return Response((BASE / 'portal.php').read_text(encoding='utf-8'), mimetype='text/html')
 @app.route('/<path:name>')
 def files(name): return send_from_directory(BASE, name)
 
@@ -136,6 +139,13 @@ def api():
         if not isinstance(u,dict): return u
         if data.get('status') not in ('Pending','Confirmed','In Progress','Completed','Cancelled'): return jsonify(error='Invalid status.'),422
         con.execute('UPDATE service_requests SET status=? WHERE reference=?',(data['status'],clean(data.get('reference'),40).upper())); con.commit(); return jsonify(ok=True)
+    if action == 'cancel_request':
+        u=user_required('client')
+        if not isinstance(u,dict): return u
+        ref=clean(data.get('reference'),40).upper(); row=con.execute('SELECT status FROM service_requests WHERE reference=? AND client_id=?',(ref,u['id'])).fetchone()
+        if not row: return jsonify(error='Request not found.'),404
+        if row['status'] != 'Pending': return jsonify(error='Only pending requests can be cancelled.'),409
+        con.execute('UPDATE service_requests SET status="Cancelled" WHERE reference=? AND client_id=?',(ref,u['id'])); con.commit(); return jsonify(ok=True)
     if action == 'chat':
         message=clean(data.get('message'),1000)
         if not message: return jsonify(error='Message is required.'),422
